@@ -18,7 +18,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function device(store={'hub-key':'good'}){
  const win={addEventListener(){}},el={addEventListener(){},querySelector:()=>({}),hidden:false};
  vm.runInNewContext(code,{window:win,document:el,fetch,localStorage:{getItem:k=>k in store?store[k]:null,setItem:(k,v)=>{store[k]=String(v)},removeItem:k=>delete store[k]},
-  TextEncoder,TextDecoder,atob,btoa,setTimeout,clearTimeout,setInterval:()=>0,URL,Blob});
+  TextEncoder,TextDecoder,atob,btoa,setTimeout,clearTimeout,setInterval:()=>0,URL,Blob,navigator:{userAgent:'test'}});
  const d={store,seen:{}};
  d.ready=win.claude.use('db').then(db=>{d.db=db;for(const c of ['words','days'])db.collection(c).onSnapshot(s=>{d.seen[c]=Object.fromEntries(s.docs.map(x=>[x.id,x.data()]))})});
  return d}

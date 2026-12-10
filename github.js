@@ -80,15 +80,20 @@ function ask(){if(document.querySelector('#keybox'))return;
   old==null?localStorage.removeItem(KEY):localStorage.setItem(KEY,old);onStatus()};
  d.showModal()}
 
+// iPads report themselves as a Mac with a touch screen.
+const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||/Mac/.test(navigator.userAgent)&&navigator.maxTouchPoints>1;
+
 /* ---------- microphone: the browser's own speech recognition ---------- */
+/* iOS 27 (webkit.org/b/321436): once a session is cut with stop() or abort(), every later one hears nothing until
+   Safari is closed. So on iOS a session is always left to end by itself; callers just stop listening to it. */
 function mic(){const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R)return null;
  const P=[],F=[],SS=[];let r=null,closed=Promise.resolve();
  const on=(a,f)=>{a.push(f);return()=>{const i=a.indexOf(f);if(i>=0)a.splice(i,1)}},tell=(a,v)=>a.slice().forEach(f=>f(v));
  const CODE={'not-allowed':'not_granted','service-not-allowed':'unavailable','language-not-supported':'unavailable'};
- return{onPartial:f=>on(P,f),onFinal:f=>on(F,f),onState:f=>on(SS,f),active:()=>!!r,stop:async()=>{if(r)r.stop()},
-  /* Closes the microphone without waiting for the browser's last answer. Sound is muted on iPhone until it is closed. */
-  cancel:async()=>{const me=r;if(!me)return;me.abort();await Promise.race([closed,new Promise(g=>setTimeout(g,800))]);if(r===me)r=null},
-  async start(){if(r)await this.cancel();return new Promise((res,rej)=>{
+ return{onPartial:f=>on(P,f),onFinal:f=>on(F,f),onState:f=>on(SS,f),active:()=>!!r,stop:async()=>{if(r&&!ios)r.stop()},
+  /* Resolves when the microphone is closed, or after a limit. Elsewhere than iOS it closes it at once. */
+  cancel:async()=>{const me=r;if(!me)return;if(!ios)me.abort();await Promise.race([closed,new Promise(g=>setTimeout(g,ios?8000:800))]);if(!ios&&r===me)r=null},
+  async start(){if(r)await this.cancel();if(r){r.abort();r=null}return new Promise((res,rej)=>{
    let shut;closed=new Promise(g=>shut=g);
    const me=r=new R();let err='',started=false,part='';me.lang='en-US';me.interimResults=true;
    me.onstart=()=>{started=true;tell(SS,{state:'listening'});res()};
@@ -100,7 +105,7 @@ function mic(){const R=window.SpeechRecognition||window.webkitSpeechRecognition;
 
 const downloads={save:async({filename,data})=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}};
 
-window.claude={use:async n=>n==='db'?db:n==='dictation'?mic():n==='downloads'?downloads:null};
+window.claude={ios,use:async n=>n==='db'?db:n==='dictation'?mic():n==='downloads'?downloads:null};
 document.addEventListener('visibilitychange',()=>{if(!document.hidden||read(QUEUE,[]).length)sync()});
 window.addEventListener('online',sync);
 setInterval(()=>{if(!document.hidden)sync()},30000);

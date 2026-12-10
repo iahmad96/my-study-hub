@@ -228,7 +228,10 @@ function speak(text,rate=.9){text=String(text||'').replace(/\(.*?\)/g,'').trim()
 /* Stopped, muted by the viewer, or the microphone is open: do not say it in another voice. */
 const quiet=e=>['stopped','busy','not_granted'].includes(e&&e.code);
 function hush(){if(canSynth)speechSynthesis.cancel();if(TTS)TTS.stop().catch(()=>{})}
-function synth(text,rate=.9,v){return new Promise(res=>{if(!canSynth)return res();const u=new SpeechSynthesisUtterance(text);u.lang='en-US';if(v||voice)u.voice=v||voice;u.rate=rate;u.onend=u.onerror=()=>res();speechSynthesis.speak(u)})}
+function synth(text,rate=.9,v){
+ /* Page speech during an iOS microphone session deafens it: wait until it has ended. */
+ if(IOS&&DICT&&DICT.active())return DICT.cancel().then(()=>{if(!DICT.active())return synth(text,rate,v)});
+ return new Promise(res=>{if(!canSynth)return res();const u=new SpeechSynthesisUtterance(text);u.lang='en-US';if(v||voice)u.voice=v||voice;u.rate=rate;u.onend=u.onerror=()=>res();speechSynthesis.speak(u)})}
 async function speakLines(lines){if(TTS){try{const vs=['buttery','glassy'];const who=[...new Set(lines.map(l=>l.who))];await TTS.speak(lines.map(l=>({text:l.text,voice:vs[who.indexOf(l.who)%2],language:'en'})));return}catch(e){if(quiet(e))return}}
  if(canSynth){speechSynthesis.cancel();const en=speechSynthesis.getVoices().filter(v=>/^en/i.test(v.lang));const who=[...new Set(lines.map(l=>l.who))];for(const l of lines){await synth(l.text,.95,en[who.indexOf(l.who)%Math.max(1,en.length)]||voice)}}}
 let AC=null,SND=true;try{SND=localStorage.getItem('hub-sound')!=='off'}catch(e){}
@@ -241,8 +244,9 @@ document.addEventListener('click',()=>{try{AC=AC||new (window.AudioContext||wind
 /* Whole-screen answer for speaking: green and "Correct", or red, a shake and a low sound. */
 async function react(ok,still){const d=document.createElement('div');d.className='react '+(ok?'ok':'no');d.setAttribute('aria-hidden','true');d.textContent=ok?'✓':'✗';document.body.append(d);setTimeout(()=>d.remove(),800);
  if(!ok){const b=$('#sb');b.classList.remove('shake');void b.offsetWidth;b.classList.add('shake');if(navigator.vibrate)navigator.vibrate([90,60,90])}
- if(DICT)await DICT.cancel();if(!still())return;
- if(!ok)return tone([170,120],'sawtooth',.32,.16,.2);ding();if(SND)setTimeout(()=>{if(still())speak('Correct!',1)},250)}
+ const me=turn,same=()=>still()&&me===turn,voice=()=>{if(ok&&SND&&same())speak('Correct!',1)},chime=()=>ok?ding():tone([170,120],'sawtooth',.32,.16,.2);
+ if(IOS){chime();await DICT?.cancel();if(!DICT?.active())voice();return}
+ if(DICT)await DICT.cancel();if(!same())return;chime();setTimeout(voice,250)}
 function sayChoice(t){if(!SND||!t||/[\u0600-\u06FF]/.test(t))return;if(canSynth)speechSynthesis.cancel();setTimeout(()=>speak(t),ok_delay)}
 const ok_delay=380;
 const sayBtn=t=>canSpeak()?`<button class="say" data-say="${esc(t)}" aria-label="Listen to ${esc(t)}">${svg('say')}</button>`:'';
@@ -292,7 +296,7 @@ function makeQs(words,n,types){const pool=W();const qs=[];
 function openSess(title){const el=$('#sess');el.hidden=false;document.body.classList.add('lock');el.scrollTop=0;
  el.innerHTML=`<div class="sbar"><button class="x" id="sx" aria-label="Close">✕</button><b>${esc(title)}</b><span id="sp" class="mute"></span><button class="x" id="snd" aria-label="Sound on or off" title="Sound">${SND?'🔊':'🔇'}</button></div><div class="sbody" id="sb"></div>`;
  $('#sx').onclick=closeSess;$('#snd').onclick=()=>{SND=!SND;try{localStorage.setItem('hub-sound',SND?'on':'off')}catch(e){}$('#snd').textContent=SND?'🔊':'🔇';if(!SND&&canSynth)speechSynthesis.cancel()};return $('#sb')}
-function closeSess(){hush();if(DICT&&DICT.active())DICT.stop().catch(()=>{});$('#sess').hidden=true;document.body.classList.remove('lock');render()}
+function closeSess(){hush();stopHear();$('#sess').hidden=true;document.body.classList.remove('lock');render()}
 function runQuiz({title,qs,requeue=false,onDone,intro,resultExtra}){
  const body=openSess(title);if(!qs.length){body.innerHTML='<div class="empty">Not enough words for this practice yet. Add more words first.</div>';return}
  const queue=qs.slice(),log=[],rq={};let i=0;
@@ -365,33 +369,38 @@ function heardMarks(t,h){if(t.join('')===h.join(''))return t.map(()=>true);
  const L=Array.from({length:t.length+1},()=>Array(h.length+1).fill(0));
  for(let i=t.length-1;i>=0;i--)for(let j=h.length-1;j>=0;j--)L[i][j]=sameSound(t[i],h[j])?L[i+1][j+1]+1:Math.max(L[i+1][j],L[i][j+1]);
  const m=t.map(()=>false);let i=0,j=0;while(i<t.length&&j<h.length){if(sameSound(t[i],h[j])){m[i]=true;i++;j++}else if(L[i+1][j]>=L[i][j+1])i++;else j++}return m}
-const MICERR={not_granted:'The microphone is off for this page. Allow it in your browser settings for this site.',dismissed:'Tap the microphone again and choose Allow.',rate_limited:'The microphone is busy. Wait a moment and try again.',unavailable:'Speech checking is not available here. On iPhone, turn on Siri or Dictation, or open the page in Safari.','audio-capture':'No microphone was found.',network:'Speech checking needs the internet.'};
+const MICERR={not_granted:'The microphone is off for this page. Allow it in your browser settings for this site.',dismissed:'Tap the microphone again and choose Allow.',rate_limited:'The microphone is busy. Wait a moment and try again.',deaf:'Safari ما سمعك. جرّب مرة ثانية. لو تكرر، سكّر Safari بالكامل من التطبيقات المفتوحة وافتحه من جديد، أو انتظر دقيقة.',unavailable:'Speech checking is not available here. On iPhone, turn on Siri or Dictation, or open the page in Safari.','audio-capture':'No microphone was found.',network:'Speech checking needs the internet.'};
 /* Set by an open exercise: the microphone can become available after it was drawn. */
 let onDict=null;
-// iPads report themselves as a Mac with a touch screen.
-const IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||/Mac/.test(navigator.userAgent)&&navigator.maxTouchPoints>1;
+const IOS=claude.ios;
 const KEYMIC=IOS?'١. اضغط داخل المربع عشان يطلع الكيبورد.<br>٢. حوّله إلى English من زر الكرة الأرضية 🌐.<br>٣. اضغط المايك 🎤 أسفل الكيبورد وقل الكلمة.<br>٤. اضغط Check.'
  :/Android/.test(navigator.userAgent)?'اضغط داخل المربع، حوّل الكيبورد إلى الإنجليزي، ثم اضغط المايك اللي في الكيبورد وقل الكلمة.'
  :'حوّل الكيبورد إلى الإنجليزي، اضغط داخل المربع، ثم اضغط <b dir="ltr">Win + H</b> وقل الكلمة.';
 const NOMIC=IOS?`<details class="note info"><summary class="ar" style="padding:0;font-size:15px">ما ألقى المايك في الكيبورد؟</summary><div class="ar" style="margin-top:8px">افتح إعدادات الآيفون ← عام ← لوحة المفاتيح، وشغّل «تمكين الإملاء». وإذا ما عندك كيبورد إنجليزي، أضفه من «لوحات المفاتيح» في نفس الصفحة.</div></details>`:`<div class="note info"><div class="ar">زر المايك الأزرق يشتغل في Chrome وEdge وSafari. افتح الصفحة في واحد منها.</div></div>`;
 /* shortcut: shown on iPhone only, to find where speaking is slow there; delete once that is settled. */
-const times=()=>{const {tap,open,text}=heardAt,s=(a,b)=>a&&b?((b-a)/1000).toFixed(1)+'s':'–';return `<p class="mute" style="font-size:13px;text-align:center">v3 · mic ${s(tap,open)} · heard ${s(open,text)} · answer ${s(text||open,performance.now())}</p>`};
+const times=()=>{const {tap,open,text}=heardAt,s=(a,b)=>a&&b?((b-a)/1000).toFixed(1)+'s':'–';return `<p class="mute" style="font-size:13px;text-align:center">v4 · iOS ${(navigator.userAgent.match(/Version\/([\d.]+)/)||[])[1]||'?'} · mic ${s(tap,open)} · heard ${s(open,text)} · answer ${s(text||open,performance.now())}</p>`};
 const micErr=e=>MICERR[e&&e.code]||'The microphone did not work. Try again.';
 /* Call straight from a click. Resolves with the words heard ('' = nothing). */
-let heardAt={};
-function hear(n,live,good=()=>false){hush();
- /* On iPhone, page sound and the microphone share one audio channel: let go of it first. tone() takes it back. */
- if(AC&&AC.state==='running')AC.suspend();
+let heardAt={},turn=0,hearStop=null;
+function stopHear(){if(DICT&&DICT.active())DICT.stop().catch(()=>{});if(hearStop)hearStop()}
+const wait=ms=>new Promise(g=>setTimeout(g,ms));
+/* iOS hears a second session only if the page spoke just before it. `cue` is that speech; never fully silent. */
+async function cueFirst(cue){const u=new SpeechSynthesisUtterance(cue);u.lang='en-US';if(voice)u.voice=voice;u.rate=.95;u.volume=SND?1:.05;
+ await Promise.race([new Promise(g=>{u.onend=u.onerror=g;speechSynthesis.speak(u)}),wait(4000)]);speechSynthesis.cancel();await wait(400)}
+function hear(n,live,good=()=>false,cue='Go'){hush();turn++;
  const at=heardAt={tap:performance.now()};let text='',part='',on=false,timer=0;const off=[];
  return new Promise((res,rej)=>{
-  const end=()=>{clearTimeout(timer);off.forEach(f=>f())},all=()=>(text+' '+part).trim(),now=()=>{end();DICT.cancel();res(all())},
+  let over=false;const end=()=>{over=true;hearStop=null;clearTimeout(timer);off.forEach(f=>f())},deaf=()=>{end();rej({code:'deaf'})},all=()=>(text+' '+part).trim(),now=()=>{end();DICT.cancel();res(all())},
    /* Ask for the final words, but do not wait long: Safari can take seconds to send them. */
    stopIn=ms=>{clearTimeout(timer);timer=setTimeout(()=>{DICT.stop().catch(()=>{});timer=setTimeout(now,500)},ms)};
   off.push(DICT.onPartial(e=>{if(!on||!e.text)return;at.text=at.text||performance.now();part=e.text;live(all());if(good(all()))return now();stopIn(toks(all()).length>=n?800:20000)}),
    DICT.onFinal(e=>{if(!on)return;at.text=at.text||performance.now();text+=e.text;part='';live(text);if(toks(text).length>=n)return now();stopIn(2500)}),
-   DICT.onState(e=>{if(e.state==='listening'){on=true;at.open=performance.now();live('');stopIn(20000)}
-    else if(e.state==='idle'&&on){end();if(text.trim()||['stopped','viewer_stopped','time_limit','hidden'].includes(e.reason))res(text.trim());else rej({code:e.reason})}}));
-  DICT.start({language:'en'}).catch(e=>{end();if(e&&e.code==='stopped')res('');else rej(e)})})}
+   DICT.onState(e=>{if(e.state==='listening'){on=true;at.open=performance.now();live('');if(IOS){clearTimeout(timer);timer=setTimeout(deaf,9000)}else stopIn(20000)}
+    else if(e.state==='idle'&&on){end();if(IOS&&!text.trim()&&e.reason==='stopped')rej({code:'deaf'});else if(text.trim()||['stopped','viewer_stopped','time_limit','hidden'].includes(e.reason))res(text.trim());else rej({code:e.reason})}}));
+  const begin=()=>DICT.start({language:'en'}).catch(e=>{if(over)return;end();if(e&&e.code==='stopped')res('');else rej(e)});
+  if(!IOS)return begin();
+  hearStop=now;
+  (async()=>{if(DICT.active())await DICT.cancel();if(over)return;await cueFirst(cue);if(over)return;timer=setTimeout(deaf,9000);begin()})()})}
 async function askClaude(prompt,signal){if(!SAMPLE)return null;
  try{const r=await SAMPLE.json(prompt,{modelTier:'quick',signal});return r&&typeof r==='object'?r:null}
  catch(e){const c=e&&e.code;if(['not_granted','sampling_disabled','not_declared','capability_disabled','capability_removed'].includes(c))SAMPLE=null;return null}}
@@ -408,7 +417,7 @@ const canReadAloud=w=>gapSentence(w)&&toks(w.e).length>3;
 function startSay(n,mode){mode==='sentence'?runSay('Say the sentence',shuffle(recentNew().filter(canReadAloud).slice(0,n*3)).slice(0,n),'sentence'):runSay('Pronunciation',sayList(n))}
 function runSay(title,words,mode='word'){const body=openSess(title),log=[];let i=0,ctl=null;
  if(!words.length){body.innerHTML='<div class="empty">No words to practise yet.</div>';return}
- const stopMic=()=>{if(DICT&&DICT.active())DICT.stop().catch(()=>{})};
+ const stopMic=stopHear;
  const next=()=>{if(ctl)ctl.abort();stopMic();hush();i++;show()};
  function show(){if(i>=words.length)return finish();
   const at=i,w=words[i],text=mode==='word'?head(w):w.e,parts=text.split(/\s+/),target=parts.flatMap(toks);
@@ -428,9 +437,9 @@ function runSay(title,words,mode='word'){const body=openSess(title),log=[];let i
   const mic=$('#mic'),ml=$('#ml'),fb=$('#fb'),mark=ok=>{record(ok,'');words.length===1?closeSess():next()};
   if(!DICT){$('#yes').onclick=()=>mark(true);$('#no').onclick=()=>mark(false);$('#kf').onsubmit=e=>{e.preventDefault();if(ctl)ctl.abort();judge($('#ki').value).then(()=>{if(here()&&$('#ki'))$('#ki').select()})}}
   else mic.onclick=()=>{if(mic.classList.contains('on'))return stopMic();if(ctl)ctl.abort();
-   fb.innerHTML='';mic.classList.add('on');mic.setAttribute('aria-label','Stop');ml.textContent='Starting…';
+   fb.innerHTML='';mic.classList.add('on');mic.setAttribute('aria-label','Stop');ml.textContent=IOS?'Listen first…':'Starting…';
    const reset=()=>{mic.classList.remove('on');mic.setAttribute('aria-label','Start speaking');ml.textContent='Tap and speak'};
-   hear(target.length,t=>{if(here())ml.textContent=t.trim()||'Listening… speak now'},t=>heardMarks(target,toks(t)).every(Boolean)).then(h=>{if(here()){reset();return judge(h)}},e=>{if(here()){reset();fb.innerHTML=`<div class="note bad">${esc(micErr(e))}</div>`}}).then(()=>{if(IOS&&here())fb.insertAdjacentHTML('beforeend',times())})};
+   hear(target.length,t=>{if(here())ml.textContent=t.trim()||'Listening… speak now'},t=>heardMarks(target,toks(t)).every(Boolean),mode==='word'?text:'Go').then(h=>{if(here()){reset();return judge(h)}},e=>{if(here()){reset();fb.innerHTML=`<div class="note bad">${esc(micErr(e))}</div>`}}).then(()=>{if(IOS&&here())fb.insertAdjacentHTML('beforeend',times())})};
   async function judge(heard){const h=toks(heard);
    if(!h.length){fb.innerHTML='<div class="note">Nothing was heard. Move closer to the microphone and try again.</div>';return}
    const marks=heardMarks(target,h),pct=Math.round(marks.filter(Boolean).length/target.length*100);let ok=mode==='word'?pct===100:pct>=80,tip=null;
@@ -459,7 +468,7 @@ function startWrite(){const body=openSess('My sentences'),uw=unitWords(cfg().cur
   body.innerHTML=`<div class="prog"><i style="width:${i/ws.length*100}%"></i></div><p class="qk">Use this word in your own sentence</p><h2 class="qp">${esc(head(w))} ${sayBtn(head(w))}</h2><p class="ar" style="margin-top:-8px">${esc(w.ar||'')}</p>
   <form id="sf"><label>Your sentence<textarea id="st" maxlength="400" required></textarea></label><p class="row"><button class="btn" id="ck">Check my sentence</button>${DICT?'<button type="button" class="btn ghost" id="sm">Speak it</button>':''}</p></form><div id="fb" aria-live="polite"></div>`;
   const st=$('#st'),fb=$('#fb'),sm=$('#sm');
-  if(sm)sm.onclick=()=>{if(sm.textContent==='Stop'){DICT.stop().catch(()=>{});return}const had=st.value.trim();sm.textContent='Stop';
+  if(sm)sm.onclick=()=>{if(sm.textContent==='Stop'){stopHear();return}const had=st.value.trim();sm.textContent='Stop';
    const put=t=>{if(here())st.value=(had+' '+t.trim()).trim()};const back=()=>{if(here())sm.textContent='Speak it'};
    hear(Infinity,put).then(t=>{put(t);back()},e=>{back();if(here())fb.innerHTML=`<div class="note bad">${esc(micErr(e))}</div>`})};
   $('#sf').onsubmit=async e=>{e.preventDefault();const v=st.value.trim();if(!v)return;const ck=$('#ck');ck.disabled=true;fb.innerHTML='<div class="note info">Claude is checking…</div>';ctl=new AbortController();
