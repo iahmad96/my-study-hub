@@ -87,15 +87,15 @@ function mic(){const R=window.SpeechRecognition||window.webkitSpeechRecognition;
  const CODE={'not-allowed':'not_granted','service-not-allowed':'unavailable','language-not-supported':'unavailable'};
  return{onPartial:f=>on(P,f),onFinal:f=>on(F,f),onState:f=>on(SS,f),active:()=>!!r,stop:async()=>{if(r)r.stop()},
   /* Closes the microphone without waiting for the browser's last answer. Sound is muted on iPhone until it is closed. */
-  cancel:()=>{if(r)r.abort();return Promise.race([closed,new Promise(g=>setTimeout(g,800))])},
-  async start(){if(r)await this.cancel();return new Promise((res,rej)=>{if(r)return rej({code:'rate_limited'});
+  cancel:async()=>{const me=r;if(!me)return;me.abort();await Promise.race([closed,new Promise(g=>setTimeout(g,800))]);if(r===me)r=null},
+  async start(){if(r)await this.cancel();return new Promise((res,rej)=>{
    let shut;closed=new Promise(g=>shut=g);
    const me=r=new R();let err='',started=false,part='';me.lang='en-US';me.interimResults=true;
    me.onstart=()=>{started=true;tell(SS,{state:'listening'});res()};
    me.onresult=e=>{part='';for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript;if(e.results[i].isFinal)tell(F,{text:t+' '});else part+=t}if(part)tell(P,{text:part})};
    me.onerror=e=>{err=e.error==='no-speech'||e.error==='aborted'?'':CODE[e.error]||e.error};
    /* Safari can end without marking the last words as final. */
-   me.onend=()=>{r=null;shut();if(part&&!err)tell(F,{text:part+' '});if(!started)return rej({code:err||'stopped'});tell(SS,{state:'idle',reason:err||'stopped'})};
+   me.onend=()=>{shut();if(r!==me)return;r=null;if(part&&!err)tell(F,{text:part+' '});if(!started)return rej({code:err||'stopped'});tell(SS,{state:'idle',reason:err||'stopped'})};
    try{me.start()}catch(e){r=null;shut();rej({code:'failed'})}})}}}
 
 const downloads={save:async({filename,data})=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}};

@@ -374,16 +374,22 @@ const KEYMIC=IOS?'١. اضغط داخل المربع عشان يطلع الكي�
  :/Android/.test(navigator.userAgent)?'اضغط داخل المربع، حوّل الكيبورد إلى الإنجليزي، ثم اضغط المايك اللي في الكيبورد وقل الكلمة.'
  :'حوّل الكيبورد إلى الإنجليزي، اضغط داخل المربع، ثم اضغط <b dir="ltr">Win + H</b> وقل الكلمة.';
 const NOMIC=IOS?`<details class="note info"><summary class="ar" style="padding:0;font-size:15px">ما ألقى المايك في الكيبورد؟</summary><div class="ar" style="margin-top:8px">افتح إعدادات الآيفون ← عام ← لوحة المفاتيح، وشغّل «تمكين الإملاء». وإذا ما عندك كيبورد إنجليزي، أضفه من «لوحات المفاتيح» في نفس الصفحة.</div></details>`:`<div class="note info"><div class="ar">زر المايك الأزرق يشتغل في Chrome وEdge وSafari. افتح الصفحة في واحد منها.</div></div>`;
+/* shortcut: shown on iPhone only, to find where speaking is slow there; delete once that is settled. */
+const times=()=>{const {tap,open,text}=heardAt,s=(a,b)=>a&&b?((b-a)/1000).toFixed(1)+'s':'–';return `<p class="mute" style="font-size:13px;text-align:center">v3 · mic ${s(tap,open)} · heard ${s(open,text)} · answer ${s(text||open,performance.now())}</p>`};
 const micErr=e=>MICERR[e&&e.code]||'The microphone did not work. Try again.';
 /* Call straight from a click. Resolves with the words heard ('' = nothing). */
-function hear(n,live,good=()=>false){hush();let text='',part='',on=false,timer=0;const off=[];
+let heardAt={};
+function hear(n,live,good=()=>false){hush();
+ /* On iPhone, page sound and the microphone share one audio channel: let go of it first. tone() takes it back. */
+ if(AC&&AC.state==='running')AC.suspend();
+ const at=heardAt={tap:performance.now()};let text='',part='',on=false,timer=0;const off=[];
  return new Promise((res,rej)=>{
   const end=()=>{clearTimeout(timer);off.forEach(f=>f())},all=()=>(text+' '+part).trim(),now=()=>{end();DICT.cancel();res(all())},
    /* Ask for the final words, but do not wait long: Safari can take seconds to send them. */
    stopIn=ms=>{clearTimeout(timer);timer=setTimeout(()=>{DICT.stop().catch(()=>{});timer=setTimeout(now,500)},ms)};
-  off.push(DICT.onPartial(e=>{if(!on||!e.text)return;part=e.text;live(all());if(good(all()))return now();stopIn(toks(all()).length>=n?800:20000)}),
-   DICT.onFinal(e=>{if(!on)return;text+=e.text;part='';live(text);if(toks(text).length>=n)return now();stopIn(2500)}),
-   DICT.onState(e=>{if(e.state==='listening'){on=true;live('');stopIn(20000)}
+  off.push(DICT.onPartial(e=>{if(!on||!e.text)return;at.text=at.text||performance.now();part=e.text;live(all());if(good(all()))return now();stopIn(toks(all()).length>=n?800:20000)}),
+   DICT.onFinal(e=>{if(!on)return;at.text=at.text||performance.now();text+=e.text;part='';live(text);if(toks(text).length>=n)return now();stopIn(2500)}),
+   DICT.onState(e=>{if(e.state==='listening'){on=true;at.open=performance.now();live('');stopIn(20000)}
     else if(e.state==='idle'&&on){end();if(text.trim()||['stopped','viewer_stopped','time_limit','hidden'].includes(e.reason))res(text.trim());else rej({code:e.reason})}}));
   DICT.start({language:'en'}).catch(e=>{end();if(e&&e.code==='stopped')res('');else rej(e)})})}
 async function askClaude(prompt,signal){if(!SAMPLE)return null;
@@ -424,7 +430,7 @@ function runSay(title,words,mode='word'){const body=openSess(title),log=[];let i
   else mic.onclick=()=>{if(mic.classList.contains('on'))return stopMic();if(ctl)ctl.abort();
    fb.innerHTML='';mic.classList.add('on');mic.setAttribute('aria-label','Stop');ml.textContent='Starting…';
    const reset=()=>{mic.classList.remove('on');mic.setAttribute('aria-label','Start speaking');ml.textContent='Tap and speak'};
-   hear(target.length,t=>{if(here())ml.textContent=t.trim()||'Listening… speak now'},t=>heardMarks(target,toks(t)).every(Boolean)).then(h=>{if(here()){reset();return judge(h)}},e=>{if(here()){reset();fb.innerHTML=`<div class="note bad">${esc(micErr(e))}</div>`}})};
+   hear(target.length,t=>{if(here())ml.textContent=t.trim()||'Listening… speak now'},t=>heardMarks(target,toks(t)).every(Boolean)).then(h=>{if(here()){reset();return judge(h)}},e=>{if(here()){reset();fb.innerHTML=`<div class="note bad">${esc(micErr(e))}</div>`}}).then(()=>{if(IOS&&here())fb.insertAdjacentHTML('beforeend',times())})};
   async function judge(heard){const h=toks(heard);
    if(!h.length){fb.innerHTML='<div class="note">Nothing was heard. Move closer to the microphone and try again.</div>';return}
    const marks=heardMarks(target,h),pct=Math.round(marks.filter(Boolean).length/target.length*100);let ok=mode==='word'?pct===100:pct>=80,tip=null;
