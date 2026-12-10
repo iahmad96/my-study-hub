@@ -82,18 +82,21 @@ function ask(){if(document.querySelector('#keybox'))return;
 
 /* ---------- microphone: the browser's own speech recognition ---------- */
 function mic(){const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R)return null;
- const P=[],F=[],SS=[];let r=null;
+ const P=[],F=[],SS=[];let r=null,closed=Promise.resolve();
  const on=(a,f)=>{a.push(f);return()=>{const i=a.indexOf(f);if(i>=0)a.splice(i,1)}},tell=(a,v)=>a.slice().forEach(f=>f(v));
  const CODE={'not-allowed':'not_granted','service-not-allowed':'unavailable','language-not-supported':'unavailable'};
  return{onPartial:f=>on(P,f),onFinal:f=>on(F,f),onState:f=>on(SS,f),active:()=>!!r,stop:async()=>{if(r)r.stop()},
-  start:()=>new Promise((res,rej)=>{if(r)return rej({code:'rate_limited'});
+  /* Closes the microphone without waiting for the browser's last answer. Sound is muted on iPhone until it is closed. */
+  cancel:()=>{if(r)r.abort();return Promise.race([closed,new Promise(g=>setTimeout(g,800))])},
+  async start(){if(r)await this.cancel();return new Promise((res,rej)=>{if(r)return rej({code:'rate_limited'});
+   let shut;closed=new Promise(g=>shut=g);
    const me=r=new R();let err='',started=false,part='';me.lang='en-US';me.interimResults=true;
    me.onstart=()=>{started=true;tell(SS,{state:'listening'});res()};
    me.onresult=e=>{part='';for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript;if(e.results[i].isFinal)tell(F,{text:t+' '});else part+=t}if(part)tell(P,{text:part})};
    me.onerror=e=>{err=e.error==='no-speech'||e.error==='aborted'?'':CODE[e.error]||e.error};
    /* Safari can end without marking the last words as final. */
-   me.onend=()=>{r=null;if(part&&!err)tell(F,{text:part+' '});if(!started)return rej({code:err||'stopped'});tell(SS,{state:'idle',reason:err||'stopped'})};
-   try{me.start()}catch(e){r=null;rej({code:'failed'})}})}}
+   me.onend=()=>{r=null;shut();if(part&&!err)tell(F,{text:part+' '});if(!started)return rej({code:err||'stopped'});tell(SS,{state:'idle',reason:err||'stopped'})};
+   try{me.start()}catch(e){r=null;shut();rej({code:'failed'})}})}}}
 
 const downloads={save:async({filename,data})=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}};
 
