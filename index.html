@@ -68,6 +68,10 @@ button.chk{cursor:pointer;background:transparent}
 .st-New{background:var(--pri2);color:var(--pri)}.st-Learning{background:var(--warnbg);color:var(--warn)}.st-Learned{background:var(--okbg);color:var(--ok)}.st-Needs{background:var(--badbg);color:var(--bad)}
 .week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
 .wd{text-align:center;padding:8px 2px;border-radius:12px;background:var(--card2);border:1px solid var(--line);font-size:13px}
+.days14{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:4px;margin-top:10px}
+.days14 i{display:block;aspect-ratio:1;border-radius:4px;background:var(--line)}.days14 i.on{background:var(--ok)}.days14 i.today{outline:2px solid var(--pri);outline-offset:1px}
+.clock{font-variant-numeric:tabular-nums}
+.keys{display:none;text-align:center;font-size:13px;margin-top:12px}@media(hover:hover) and (pointer:fine){.keys{display:block}}
 .wd b{display:block;font-size:15px}.wd.today{border-color:var(--pri);box-shadow:0 0 0 1px var(--pri)}.wd.done{background:var(--okbg);color:var(--ok)}
 input,select,textarea{font:16px "Nunito Sans",sans-serif;padding:10px 12px;border-radius:12px;border:1.5px solid var(--line);background:var(--card2);color:var(--ink);width:100%;min-height:44px}
 textarea{min-height:70px;resize:vertical}
@@ -157,6 +161,7 @@ const weekStart=s=>{const d=parse(s);d.setDate(d.getDate()-d.getDay());return ym
 const weekNo=s=>Math.floor(Math.round((parse(weekStart(s))-parse(START))/864e5)/7)+1;
 const fmt=s=>s?parse(s).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}):'';
 const shuffle=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+const mmss=ms=>{const t=Math.round((ms||0)/1000);return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')};
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const slug=s=>String(s).toLowerCase().replace(/\(.*?\)/g,'').trim().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'')||uid();
 const norm=s=>String(s||'').toLowerCase().replace(/[’`]/g,"'").replace(/[^a-z' -]/g,'').replace(/\s+/g,' ').trim();
@@ -296,21 +301,24 @@ function makeQs(words,n,types){const pool=W();const qs=[];
 function openSess(title){const el=$('#sess');el.hidden=false;document.body.classList.add('lock');el.scrollTop=0;
  el.innerHTML=`<div class="sbar"><button class="x" id="sx" aria-label="Close">✕</button><b>${esc(title)}</b><span id="sp" class="mute"></span><button class="x" id="snd" aria-label="Sound on or off" title="Sound">${SND?'🔊':'🔇'}</button></div><div class="sbody" id="sb"></div>`;
  $('#sx').onclick=closeSess;$('#snd').onclick=()=>{SND=!SND;try{localStorage.setItem('hub-sound',SND?'on':'off')}catch(e){}$('#snd').textContent=SND?'🔊':'🔇';if(!SND&&canSynth)speechSynthesis.cancel()};return $('#sb')}
-function closeSess(){hush();stopHear();$('#sess').hidden=true;document.body.classList.remove('lock');render()}
-function runQuiz({title,qs,requeue=false,onDone,intro,resultExtra}){
+let clockT=0;
+function closeSess(){clearInterval(clockT);hush();stopHear();$('#sess').hidden=true;document.body.classList.remove('lock');render()}
+function runQuiz({title,qs,requeue=false,onDone,intro,resultExtra,timed=false}){
  const body=openSess(title);if(!qs.length){body.innerHTML='<div class="empty">Not enough words for this practice yet. Add more words first.</div>';return}
- const queue=qs.slice(),log=[],rq={};let i=0;
- const start=()=>show();
+ const queue=qs.slice(),log=[],rq={};let i=0,t0=0;
+ /* A running clock, like the real test. It starts with the first question, after any intro. */
+ const start=()=>{t0=Date.now();if(timed){clearInterval(clockT);$('#sp').insertAdjacentHTML('afterend','<span id="tm" class="mute clock" aria-label="Time">0:00</span>');clockT=setInterval(()=>{const e=$('#tm');if(e)e.textContent=mmss(Date.now()-t0)},1000)}show()};
  if(intro){body.innerHTML=intro+'<p><button class="btn" id="go">Start the questions</button></p>';body.querySelectorAll('[data-lines]').forEach(b=>b.onclick=()=>speakLines(JSON.parse(b.dataset.lines)));$('#go').onclick=start}else start();
  function show(){if(i>=queue.length)return finish();const q=queue[i];$('#sp').textContent=`${i+1} / ${queue.length}`;
   const bar=`<div class="prog"><i style="width:${i/queue.length*100}%"></i></div>`;
   if(q.match)return showMatch(q,bar);
-  const prompt=q.html||esc(q.prompt).replace(/_____/g,'<span class="gap">_____</span>');
+  const prompt=q.html||esc(q.prompt).replace(/_____/g,'<span class="gap">_____</span>').replace(/\[([^\]]+)\]/g,'<u>$1</u>');
   body.innerHTML=bar+(q.passage?`<details class="passage" open><summary>Text</summary>${q.passage}</details>`:'')+`<p class="qk">${esc(q.label)}</p><h2 class="qp">${prompt}</h2>`+
    (q.sub?`<p class="ipa" style="margin-top:-8px">${esc(q.sub)} ${sayBtn(q.prompt)}</p>`:'')+(q.sub2?`<p class="ar" style="margin-top:-6px">${esc(q.sub2)}</p>`:'')+
    (q.say?`<p><button class="btn ghost" id="qsay">${svg('say','i')} Play again</button></p>`:'')+
    (q.input?`<form id="qf" class="row"><input id="qi" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type the word" aria-label="Your answer" style="flex:1 1 200px"><button class="btn">Check</button></form>`:
-   `<div class="opts">${q.opts.map((o,k)=>`<button class="opt ${o.ar||q.arOpts?'ar':''}" data-k="${k}">${esc(o.t)}</button>`).join('')}</div>`)+`<div id="fb"></div>`;
+   `<div class="opts">${q.opts.map((o,k)=>`<button class="opt ${o.ar||q.arOpts?'ar':''}" data-k="${k}">${esc(o.t)}</button>`).join('')}</div>`)+`<div id="fb"></div>`+
+   (q.input?'':`<p class="keys mute">Keyboard: 1 to ${Math.min(q.opts.length,9)} choose an answer · Enter next</p>`);
   body.querySelectorAll('#qsay svg').forEach(s=>{s.style.width='18px';s.style.height='18px'});
   if(q.say){speak(q.say);$('#qsay').onclick=()=>speak(q.say)}
   if(q.input){const f=$('#qf');f.onsubmit=e=>{e.preventDefault();const v=$('#qi').value;if(!v.trim())return;answer(q.accept.includes(norm(v)),v)};setTimeout(()=>$('#qi')&&$('#qi').focus(),50)}
@@ -335,15 +343,15 @@ function runQuiz({title,qs,requeue=false,onDone,intro,resultExtra}){
     if(!missed.has(sel)){grade(sel,true);log.push({q:{wid:sel,label:'Match',prompt:head(S.words[sel]),opts:[{t:head(S.words[sel])}],ans:0,explain:wordExplain(S.words[sel])},ok:true,choice:0})}
     sel=null;if(!left){$('#fb').innerHTML=`<p><button class="btn" id="nx">${i+1<queue.length?'Next':'See results'}</button></p>`;$('#nx').onclick=()=>{i++;show()}}}
    else{buzz();b.classList.add('wrong');setTimeout(()=>b.classList.remove('wrong'),600);if(!missed.has(sel)){missed.add(sel);grade(sel,false);log.push({q:{wid:sel,label:'Match',prompt:head(S.words[sel]),opts:[{t:head(S.words[sel])}],ans:0,explain:wordExplain(S.words[sel])},ok:false,choice:-1})}}})}
- function finish(){const firsts=log.filter(l=>!l.q.again);const right=firsts.filter(l=>l.ok).length,total=firsts.length,pct=total?Math.round(right/total*100):0;
+ function finish(){const ms=t0?Date.now()-t0:0;clearInterval(clockT);const firsts=log.filter(l=>!l.q.again);const right=firsts.filter(l=>l.ok).length,total=firsts.length,pct=total?Math.round(right/total*100):0;
   const wrong=firsts.filter(l=>!l.ok);$('#sp').textContent='Done';
-  body.innerHTML=`<div class="stack"><div class="card" style="text-align:center"><div class="score">${pct}%</div><p>${right} of ${total} correct</p></div>
+  body.innerHTML=`<div class="stack"><div class="card" style="text-align:center"><div class="score">${pct}%</div><p>${right} of ${total} correct${timed?` · time ${mmss(ms)}`:''}</p></div>
    ${wrong.length?`<h3>Mistakes to learn from</h3><div class="res">${wrong.map(l=>{const q=l.q;const yours=q.input?esc(l.choice):(typeof l.choice==='number'&&q.opts[l.choice]?esc(q.opts[l.choice].t):'—');
-     return `<div class="ritem no"><b>${esc(q.prompt||'').replace(/_____/g,'___')}</b><br>Your answer: ${yours}<br>Correct: <b>${esc(q.input?q.accept[0]:q.opts[q.ans].t)}</b><br>${q.explain||''}${q.optNotes&&typeof l.choice==='number'&&q.optNotes[l.choice]?'<br>'+esc(q.optNotes[l.choice]):''}</div>`}).join('')}</div>
+     return `<div class="ritem no"><b>${esc(q.prompt||'').replace(/_____/g,'___').replace(/[\[\]]/g,'')}</b><br>Your answer: ${yours}<br>Correct: <b>${esc(q.input?q.accept[0]:q.opts[q.ans].t)}</b><br>${q.explain||''}${q.optNotes&&typeof l.choice==='number'&&q.optNotes[l.choice]?'<br>'+esc(q.optNotes[l.choice]):''}</div>`}).join('')}</div>
      ${wrong.some(l=>l.q.wid)?'<p class="mute">Words you missed are marked for review and will come back in Weak Words.</p>':''}`:'<p>Perfect, no mistakes.</p>'}
    <div id="extra"></div><p><button class="btn" id="cl">Done</button></p></div>`;
   $('#cl').onclick=closeSess;
-  if(onDone)onDone({right,total,pct,log,wrong,box:$('#extra')})}
+  if(onDone)onDone({right,total,pct,ms,log,wrong,box:$('#extra')})}
 }
 function runCards(title,words){const cardKey=tab==='today'&&parse(today()).getDay()===2?'new-cards':'new-prac';const body=openSess(title);let q=shuffle(words).slice(),i=0,right=0,seen=0;const rq={};
  if(!q.length){body.innerHTML='<div class="empty">No new words to practise right now.</div>';return}
@@ -352,7 +360,8 @@ function runCards(title,words){const cardKey=tab==='today'&&parse(today()).getDa
   body.innerHTML=`<div class="prog"><i style="width:${i/q.length*100}%"></i></div><p class="qk">Recall the word · added ${fmt(w.added)}</p>
   <div class="flash">${w.pic?`<div style="font-size:48px">${esc(w.pic)}</div>`:''}<h2>${esc(w.d||'')}</h2>${w.ar?`<p class="ar" style="font-size:18px;margin:0">${esc(w.ar)}</p>`:''}${g?`<p class="mute" style="margin:0"><i>${esc(g)}</i></p>`:''}
    <div id="ans" hidden><div class="row" style="justify-content:center"><span style="font:900 30px Nunito,sans-serif">${esc(head(w))}</span>${sayBtn(head(w))}</div><p class="ipa" style="margin:0">${esc(w.p||'')}</p></div></div>
-  <p class="row" style="justify-content:center;margin-top:16px" id="act"><button class="btn" id="rv">Show answer</button></p>`;
+  <p class="row" style="justify-content:center;margin-top:16px" id="act"><button class="btn" id="rv">Show answer</button></p>
+  <p class="keys mute">Keyboard: Space shows the answer · 1 I didn't know it · 2 I knew it</p>`;
   $('#rv').onclick=()=>{$('#ans').hidden=false;speak(head(w));$('#act').innerHTML=`<button class="btn line" id="no">I didn't know it</button><button class="btn" id="yes">I knew it</button>`;
    $('#no').onclick=()=>mark(false);$('#yes').onclick=()=>mark(true)}}
  function mark(ok){(ok?ding:buzz)();const w=q[i];if(!rq[w.id]){seen++;if(ok)right++}grade(w.id,ok);if(!ok&&(rq[w.id]||0)<2){rq[w.id]=(rq[w.id]||0)+1;q.splice(Math.min(q.length,i+3),0,w)}i++;show()}
@@ -525,10 +534,15 @@ function vToday(v){const t=today(),dow=parse(t).getDay(),P=PLAN[dow],d=S.days[t]
    <div class="tx"><b>${esc(x.l)}</b><small>${esc(x.s)}${x.m?' · tick it yourself when done':''}</small></div>${x.go&&!on?`<button class="btn sm" data-go="${x.go}">Start</button>`:''}</div>`}).join('')}</div>
   <p style="margin-top:14px"><button class="btn acc" id="dayDone" ${d.done||done<P.tasks.length?'disabled':''}>${d.done?'Day completed ✓':'Mark today as complete'}</button> ${!d.done&&done<P.tasks.length?'<small>Finish all activities first.</small>':''}</p></div>
  <div class="card"><h3>This week</h3><div class="week" style="margin-top:10px">${[0,1,2,3,4,5,6].map(i=>{const ds=addDays(ws,i),dd=S.days[ds];return `<div class="wd ${ds===t?'today':''} ${dd&&dd.done?'done':''}"><b>${PLAN[i].day.slice(0,3)}</b>${parse(ds).getDate()}<br>${dd&&dd.done?'✓':'·'}</div>`}).join('')}</div></div>
+ ${days14(t)}
  <h2>Your numbers</h2>${statGrid(stats())}</div>`;
  v.querySelectorAll('[data-man]').forEach(b=>b.onclick=()=>{const k=b.dataset.man,dd=S.days[t]||{},acts={...(dd.acts||{})};acts[k]=!acts[k];save('days',t,{date:t,acts})});
  v.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go));
  const dbtn=$('#dayDone');if(dbtn)dbtn.onclick=()=>save('days',t,{date:t,done:true,doneAt:Date.now()}).then(ok=>ok&&toast('Day saved ✓'))}
+/* A day counts when any activity was ticked or any test was saved that day. */
+function practised(ds){const d=S.days[ds];return !!(d&&(d.done||Object.values(d.acts||{}).some(Boolean)))||Object.values(S.results).some(r=>r.date===ds)}
+function days14(t){let n=0;const cells=[];for(let i=13;i>=0;i--){const ds=addDays(t,-i),on=practised(ds);if(on)n++;cells.push(`<i class="${on?'on':''}${i===0?' today':''}" title="${fmt(ds)}${on?' · practised':''}"></i>`)}
+ return `<div class="card"><div class="row between"><h3>Last 14 days</h3><small>${n} practice day${n===1?'':'s'}</small></div><div class="days14" role="img" aria-label="${n} of the last 14 days practised">${cells.join('')}</div></div>`}
 function go(k){if(k==='unit'){selUnit=cfg().currentUnit;location.hash='new';tab='new';render();return}
  if(k==='newprac')return startNew(10,'quiz');if(k==='newcards')return startNew(10,'cards');if(k==='unitprac')return startUnit(cfg().currentUnit);if(k==='allprac')return startAll('mixed',10);
  if(k==='weak')return startWeak();if(k==='weekly')return startWeekly();if(k==='unitcheck')return startUnitCheck(cfg().currentUnit);
@@ -688,15 +702,15 @@ function vStep(v){const sets=Object.values(S.step).filter(s=>s.sec===stepSec).so
  <div class="row">${SECS.map(s=>`<button class="chip ${s===stepSec?'on':''}" data-sec="${s}">${s==='Weekly'?'Weekly test':s}</button>`).join('')}</div>
  <div class="grid">${sets.map(s=>{const rs=res.filter(r=>r.set===s.id);const best=rs.length?Math.max(...rs.map(r=>r.pct)):null;return `<div class="card"><small class="mute">${esc(s.sec)} · Week ${esc(s.week||1)}</small><h3 style="margin:6px 0">${esc(s.title)}</h3><p class="mute" style="margin:0 0 12px;font-size:14px">${s.qs.length} questions${best!=null?` · best ${best}%`:''}</p><button class="btn sm" data-set="${s.id}">${rs.length?'Try again':'Start'}</button></div>`}).join('')||'<div class="empty">No sets in this section yet.</div>'}</div>
  <div class="card"><h3>Your weak points</h3>${weak.length?`<p class="mute" style="margin:4px 0 10px;font-size:14px">From your STEP mistakes. Drill one to fix it.</p>${weak.map(([t,n])=>`<div class="row between" style="padding:8px 0;border-top:1px solid var(--line)"><span><b>${esc(t)}</b> <small>· ${n} mistake${n>1?'s':''}</small></span><button class="btn sm ghost" data-drill="${esc(t)}">Drill</button></div>`).join('')}`:'<p class="mute">Take a test to see your weak points here.</p>'}</div>
- <div class="card"><h3>Recent STEP scores</h3>${res.length?`<table><tr><th>Date</th><th>Set</th><th class="n">Score</th></tr>${res.sort((a,b)=>b.ts-a.ts).slice(0,8).map(r=>`<tr><td>${fmt(r.date)}</td><td>${esc((S.step[r.set]||{}).title||r.sec)}</td><td class="n">${r.pct}%</td></tr>`).join('')}</table>`:'<p class="mute">No scores yet.</p>'}</div></div>`;
+ <div class="card"><h3>Recent STEP scores</h3>${res.length?`<table><tr><th>Date</th><th>Set</th><th class="n">Score</th><th class="n">Time</th></tr>${res.sort((a,b)=>b.ts-a.ts).slice(0,8).map(r=>`<tr><td>${fmt(r.date)}</td><td>${esc((S.step[r.set]||{}).title||r.sec)}</td><td class="n">${r.pct}%</td><td class="n">${r.ms?mmss(r.ms):'—'}</td></tr>`).join('')}</table>`:'<p class="mute">No scores yet.</p>'}</div></div>`;
  v.querySelectorAll('[data-sec]').forEach(b=>b.onclick=()=>{stepSec=b.dataset.sec;render()});
  v.querySelectorAll('[data-set]').forEach(b=>b.onclick=()=>startStep(S.step[b.dataset.set]));
  v.querySelectorAll('[data-drill]').forEach(b=>b.onclick=()=>{const t=b.dataset.drill;const qs=Object.values(S.step).flatMap(s=>stepQs(s).filter(q=>q.tag===t));runQuiz({title:'Drill: '+t,qs:shuffle(qs).slice(0,10)})})}
 function startStep(set){let intro=null;
  if(set.script){const lines=set.script;intro=`<div class="note">Synthetic voice reading a script written for practice. This is a simulation, not a real conversation.</div><h2 style="margin:16px 0 8px">${esc(set.title)}</h2><p>Listen once or twice without reading. The script appears after the questions.</p>${canSpeak()?`<p><button class="btn ghost" data-lines="${esc(JSON.stringify(lines))}">${svg('say','i')} Play the recording</button></p>`:'<div class="note bad">This device cannot play audio here. Read the script at the end instead.</div>'}`}
  const key={Grammar:'step-grammar',Vocabulary:'step-vocab',Reading:'step-reading',Listening:'step-listening',Weekly:'step-weekly'}[set.sec];
- runQuiz({title:'STEP · '+set.title,qs:stepQs(set),intro,onDone:r=>{logAct(key);const tags=r.wrong.map(l=>l.q.tag).filter(Boolean);
-  addResult({type:'step',sec:set.sec,set:set.id,week:weekNo(today()),score:r.right,total:r.total,pct:r.pct,tags});
+ runQuiz({title:'STEP · '+set.title,qs:stepQs(set),intro,timed:true,onDone:r=>{logAct(key);const tags=r.wrong.map(l=>l.q.tag).filter(Boolean);
+  addResult({type:'step',sec:set.sec,set:set.id,week:weekNo(today()),score:r.right,total:r.total,pct:r.pct,tags,ms:r.ms});
   let html='';if(set.script)html+=`<details class="card"><summary>Read the script</summary>${set.script.map(l=>`<p><b>${esc(l.who)}:</b> ${esc(l.text)}</p>`).join('')}</details>`;
   if(tags.length){const u=[...new Set(tags)];html+=`<div class="card"><h3>Practise next</h3><p class="mute" style="font-size:14px">Your mistakes were in: ${esc(u.join(', '))}. Use “Drill” under Your weak points on the STEP tab, then retake this set in two days.</p></div>`}
   r.box.innerHTML=html}})
@@ -716,13 +730,19 @@ function vProgress(v){const res=Object.values(S.results),ws=W(),s=stats();
  Object.values(S.days).forEach(d=>{if(d.done){const m=mk(d.date||d.id);(months[m]=months[m]||{w:0,v:[],s:[],l:0,d:0}).d++}});
  const mrows=Object.keys(months).sort().reverse();const lastV=vocab.filter(x=>x!=null),imp=lastV.length>=2?lastV[lastV.length-1]-lastV[lastV.length-2]:null;
  const us=Object.values(S.units).sort((a,b)=>a.n-b.n);
+ const sr=res.filter(r=>r.type==='step'),secRows=SECS.map(k=>{const rs=sr.filter(r=>r.sec===k),sc=rs.reduce((a,r)=>a+(r.score||0),0),tt=rs.reduce((a,r)=>a+(r.total||0),0),tm=rs.filter(r=>r.ms);
+  return{k,n:rs.length,p:tt?Math.round(sc/tt*100):null,t:tm.length?mmss(tm.reduce((a,r)=>a+r.ms,0)/tm.length):null}});
+ const NAME={step:r=>'STEP · '+((S.step[r.set]||{}).title||r.sec||''),weekly:()=>'Weekly vocabulary test',practice:()=>'All words practice',new:()=>'New words',weak:()=>'Weak words',unit:r=>'Unit '+r.unit+' practice',unitcheck:r=>'Unit '+r.unit+' check',say:()=>'Pronunciation'};
+ const all=res.filter(r=>r.total).sort((a,b)=>(b.ts||0)-(a.ts||0));
  v.innerHTML=`<div class="stack"><h1>Progress</h1>${statGrid(s)}
+ ${stepOn()?`<div class="card"><div class="row between"><h3>STEP by section</h3><span class="mute" style="font-size:14px">${sr.length} test${sr.length===1?'':'s'}</span></div>${secRows.map(x=>`<div style="margin:10px 0"><div class="row between"><span>${esc(x.k==='Weekly'?'Weekly test':x.k)} <small>· ${x.n} test${x.n===1?'':'s'}${x.t?` · avg time ${x.t}`:''}</small></span><b>${x.p==null?'—':x.p+'%'}</b></div><div class="bar" style="margin-top:4px"><i style="width:${x.p||0}%;background:${x.p!=null&&x.p>=80?'var(--ok)':'var(--acc)'}"></i></div></div>`).join('')}<small>Practice accuracy, not a STEP score.</small></div>`:''}
  <div class="card"><div class="row between"><h3>Weekly scores</h3><span class="mute" style="font-size:14px">${imp==null?'Improvement shows after two weeks of tests':`Vocabulary ${imp>=0?'up':'down'} ${Math.abs(imp)} points vs last week`}</span></div>
   <div class="legend" style="margin:8px 0"><span><i style="background:var(--pri)"></i>Vocabulary tests</span>${stepOn()?'<span><i style="background:var(--acc)"></i>STEP practice</span>':''}</div><div class="fig"><svg id="ch1" role="img" aria-label="Weekly average scores"></svg></div></div>
  <div class="card"><h3>New words per week</h3><div style="margin-top:10px">${weeks.map((w,i)=>`<div class="row" style="gap:10px;margin:6px 0;flex-wrap:nowrap"><small style="width:68px;flex:none">${parse(w).toLocaleDateString('en-GB',{day:'numeric',month:'short'})}</small><div class="bar" style="flex:1;height:14px"><i style="width:${Math.min(100,added[i]/Math.max(1,...added)*100)}%;background:var(--pri)"></i></div><b style="width:28px;text-align:end;flex:none">${added[i]}</b></div>`).join('')}</div></div>
  <div class="card"><h3>Month by month</h3><div class="scroll"><table><tr><th>Month</th><th class="n">Words added</th><th class="n">Vocab avg</th>${stepOn()?'<th class="n">STEP avg</th>':''}<th class="n">Listening</th><th class="n">Days done</th></tr>${mrows.map(m=>{const o=months[m];return `<tr><td>${parse(m+'-01').toLocaleDateString('en-GB',{month:'short',year:'numeric'})}</td><td class="n">${o.w}</td><td class="n">${avg(o.v)??'—'}${o.v.length?'%':''}</td>${stepOn()?`<td class="n">${avg(o.s)??'—'}${o.s.length?'%':''}</td>`:''}<td class="n">${o.l}</td><td class="n">${o.d}</td></tr>`}).join('')}</table></div></div>
  <div class="g2"><div class="card"><h3>Units</h3><table><tr><th>Unit</th><th>Status</th><th class="n">Check</th></tr>${us.map(u=>`<tr><td>${u.n} · ${esc(u.title||'—')}</td><td>${u.status==='done'?'Completed':u.status==='studying'?'Studying':'Next'}</td><td class="n">${u.best!=null?u.best+'%':'—'}</td></tr>`).join('')}</table></div>
  <div class="card"><h3>Words by status</h3>${['New','Learning','Learned','Needs Review'].map(st=>{const n=ws.filter(w=>w.st===st).length;return `<div style="margin:10px 0"><div class="row between"><span>${badge(st)}</span><b>${n}</b></div><div class="bar" style="margin-top:4px"><i style="width:${ws.length?n/ws.length*100:0}%;background:${st==='Learned'?'var(--ok)':st==='Needs Review'?'var(--bad)':st==='Learning'?'var(--warn)':'var(--pri)'}"></i></div></div>`}).join('')}</div></div>
+ <details class="card"><summary><b>All results</b> <small>· ${all.length}</small></summary>${all.length?`<div class="scroll" style="margin-top:10px"><table><tr><th>Date</th><th>Practice</th><th class="n">Score</th><th class="n">Time</th></tr>${all.map(r=>`<tr><td>${fmt(r.date)}</td><td>${esc((NAME[r.type]||(()=>r.type))(r))}</td><td class="n">${r.score}/${r.total} · ${r.pct}%</td><td class="n">${r.ms?mmss(r.ms):'—'}</td></tr>`).join('')}</table></div>`:'<p class="mute">No results yet.</p>'}</details>
  <div class="card"><h3>Backup</h3><p class="mute" style="margin:4px 0 12px">Your data lives in your private GitHub repository. Keep a backup file too. Restoring only adds missing items; it never replaces what is already here.</p>
   <div class="row"><button class="btn" id="bk">Download backup</button><button class="btn ghost" id="bc">Copy backup text</button><label class="btn line" style="font-weight:700">Restore from file<input type="file" id="rf" accept=".json,application/json" hidden></label></div><div id="bmsg" style="margin-top:10px"></div></div>
  <div class="card"><h3>Sections</h3><label class="row" style="font-weight:400;margin-top:8px;gap:10px"><input type="checkbox" id="stg" style="width:22px;min-height:22px" ${stepOn()?'checked':''}> Show STEP results on the home page and in Progress</label><small>The STEP tab stays last in the menu either way.</small></div></div>`;
@@ -744,6 +764,15 @@ function lineChart(el,weeks,series){const Wd=el.clientWidth,H=el.clientHeight;if
   se.vals.forEach((v,i)=>{if(v!=null)s+=`<circle cx="${x(i)}" cy="${y(v)}" r="4" fill="${se.c}"><title>${v}%</title></circle>`})});
  if(series.every(se=>se.vals.every(v=>v==null)))s+=`<text x="${Wd/2}" y="${H/2}" text-anchor="middle" fill="var(--mute)" font-size="14">Scores appear here after your first tests</text>`;
  el.innerHTML=s}
+
+/* ---------- keyboard ---------- */
+/* In an open practice: 1-9 pick an answer; in recall cards Space shows the answer, 1 = didn't know, 2 = knew it. */
+document.addEventListener('keydown',e=>{const sess=$('#sess');if(sess.hidden||e.ctrlKey||e.metaKey||e.altKey)return;
+ const tg=e.target;if(tg&&/^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName))return;
+ const rv=sess.querySelector('#rv'),no=sess.querySelector('#no'),yes=sess.querySelector('#yes');
+ if(e.key===' '&&rv&&!(tg&&tg.tagName==='BUTTON')){e.preventDefault();rv.click();return}
+ if(no&&yes&&sess.querySelector('.flash')){if(e.key==='1'){no.click();return}if(e.key==='2'){yes.click();return}}
+ if(/^[1-9]$/.test(e.key)){const b=sess.querySelectorAll('.opt[data-k]')[+e.key-1];if(b&&!b.disabled){e.preventDefault();b.click()}}});
 
 /* ---------- boot ---------- */
 render();setSave();
